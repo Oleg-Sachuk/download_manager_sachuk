@@ -1,17 +1,107 @@
-# download_manager_sachuk
+# Менеджер завантажень: асинхронний код у Dart
 
-A new Flutter project.
+Практична робота 8, **варіант 4: Менеджер завантажень**.
 
-## Getting Started
+Застосунок імітує менеджер завантажень із прогресом для кількох файлів. Мережу імітує сервіс `FakeApi` через `Future.delayed`, справжніх HTTP-запитів немає.
 
-This project is a starting point for a Flutter application.
+Функціональність:
+- **Список із 6 «файлів»** (назва, розмір) і вільне місце завантажуються з «сервера» паралельно.
+- **Кнопки:** «Завантажити» для кожного файлу і «Завантажити всі».
+- **Прогрес** кожного файлу видно у відсотках і на смузі прогресу. Файли мають різну швидкість.
+- **Скасування:** завантаження можна скасувати, тоді файл повертається в початковий стан (0%, «Очікує»).
+- **Підсумок «Завантажити всі»:** скільки файлів завантажено успішно, з помилкою і скасовано, плюс загальний час. Поки триває завантаження, час видно наживо.
+- **Повтори:** файл із помилкою автоматично повторюється до 3 спроб, а після цього його можна повторити кнопкою.
+- **Меню в AppBar:** частота збоїв сервера (0%, 20%, 50%, 100%) і режим «Порожній список». Так на захисті можна показати помилку і порожній стан без зміни коду.
 
-A few resources to get you started if this is your first Flutter project:
+## Запуск
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+```bash
+git clone https://github.com/Oleg-Sachuk/download_manager_sachuk.git
+cd download_manager_sachuk
+flutter pub get
+flutter run
+```
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Перевірка:
+
+```bash
+flutter analyze
+flutter test
+```
+
+На головному екрані натисніть «Відкрити завантаження». Вийти з екрана й зайти знову можна будь-коли, зокрема посеред завантаження.
+
+## Структура
+
+```
+lib/
+├── main.dart                     # застосунок і стартовий екран
+├── models/
+│   └── download_file.dart        # DownloadFile, FileStatus, ServerData, Summary, demoFiles
+├── services/
+│   ├── fake_api.dart             # FakeApi: затримка і частота збоїв failureRate
+│   └── download_service.dart     # loadData() і download(file) як Stream<double>
+├── screens/
+│   └── downloads_screen.dart     # FutureBuilder, Future.wait, повтори, скасування, dispose()
+└── widgets/
+    └── file_tile.dart            # картка файлу, прогрес через StreamBuilder
+test/
+└── widget_test.dart
+```
+
+Сервіси й моделі винесено в окремі файли, у віджетах їх немає.
+
+## Де в коді обов'язкові елементи
+
+| Елемент | Де | Як працює |
+|---|---|---|
+| `Future.wait` (паралельні запити) | `lib/services/download_service.dart:13`, `loadData()` | Список файлів і вільне місце запитуються одночасно. |
+| `Future.wait` для «Завантажити всі» | `lib/screens/downloads_screen.dart:194`, `_downloadAll()` | Кожен файл завантажує свій `_download()`. Помилка не кидається, а повертається як `FileStatus.error`, тож помилка одного файлу не зупиняє інші. |
+| Тайм-аут початкового завантаження | `lib/services/download_service.dart:19`, `.timeout(5 с)` | Якщо сервер не відповів за 5 с, показується помилка з кнопкою «Повторити». |
+| Тайм-аут на відсутність прогресу | `lib/screens/downloads_screen.dart:92`, `Stream.timeout(3 с)` | Якщо прогрес не приходить 3 с («завислий» файл), спроба завершується з помилкою «немає прогресу 3 с». |
+| Повтори із затримкою | `lib/screens/downloads_screen.dart:126–151`, `_download()` | До 3 спроб, перед кожною наступною пауза 1 с, потім 2 с. |
+| `Stream<double>` прогресу | `lib/services/download_service.dart:27`, `async*` | 20 кроків, швидкість залежить від файлу (`tickMs`). Збій імітується обривом (`StateError`) або зависанням. |
+| Скасування зупиняє генерацію | `lib/screens/downloads_screen.dart:160`, `_cancel()` | `StreamSubscription.cancel()` зупиняє генератор `async*`, тому прогрес далі не генерується. |
+| `FutureBuilder` | `lib/screens/downloads_screen.dart:281` | Стани завантаження, помилки з кнопкою «Повторити», порожнього списку й даних. |
+| `StreamBuilder` | `lib/widgets/file_tile.dart:99` (прогрес файлу), `lib/screens/downloads_screen.dart:371` (час «Завантажити всі») | Оновлення в реальному часі. |
+| Власні `StreamController` | `lib/screens/downloads_screen.dart:21` і `:29` | `broadcast`-контролер прогресу для кожного файлу і контролер часу. |
+| Future не створюється в `build()` | `lib/screens/downloads_screen.dart:38`, `initState()` | `_future` створюється в `initState()` і в `_reload()`, у `build()` лише передається. |
+| `dispose()` | `lib/screens/downloads_screen.dart:42–57` | Скасовує таймер і всі підписки, завершує очікувані `Completer`, закриває всі `StreamController`. |
+| Перевірка `mounted` | `lib/screens/downloads_screen.dart:133`, `:148`, `:198` | Після кожного `await` у віджеті, щоб не викликати `setState` після виходу з екрана. |
+
+## Стани (docs/)
+
+| Завантаження | Помилка з повтором | Порожньо |
+|---|---|---|
+| ![Завантаження](docs/loading.png) | ![Помилка](docs/error.png) | ![Порожньо](docs/empty.png) |
+
+| Дані | Оновлення в реальному часі | Підсумок «Завантажити всі» |
+|---|---|---|
+| ![Дані](docs/data.png) | ![Реальний час](docs/realtime.png) | ![Підсумок](docs/summary.png) |
+
+Як отримати стани на захисті:
+- **Помилка:** у меню оберіть «Збої 100%» і натисніть «Оновити список».
+- **Порожньо:** у меню оберіть «Порожній список».
+- **Одночасне завантаження з різною швидкістю:** натисніть «Завантажити всі».
+- **Повтори:** оберіть «Збої 50%» і натисніть «Завантажити всі». У картках видно «Спроба N з 3».
+- **Скасування й вихід:** скасуйте файл посеред завантаження або вийдіть з екрана «Назад». Помилок у консолі немає, бо все звільняється в `dispose()`.
+
+## Тести
+
+`test/widget_test.dart` перевіряє:
+- потік прогресу від 5% до 100%;
+- стан завантаження, а потім список файлів;
+- помилку з кнопкою «Повторити»;
+- порожній список;
+- завантаження одного файлу до 100%;
+- скасування, яке повертає файл у початковий стан.
+
+## 🤖 Декларація використання ШІ
+
+- **Інструмент:** Claude (Anthropic).
+- **Мета використання:** прискорення дебагу. ШІ допомагав швидше знаходити причини помилок з асинхронним кодом: помилки в консолі після виходу з екрана, прогрес, який продовжувався після скасування, і зависання `Future.wait`.
+- **Приклади запитів:**
+  - «Чому після виходу з екрана під час завантаження в консолі з'являється помилка setState() called after dispose()?»
+  - «Чому Future.wait не завершується, якщо одне із завантажень скасовано?»
+- **Що увійшло до роботи:** готовий згенерований код до роботи не увійшов. Використано лише пояснення причин помилок і поради, де шукати проблему.
+- **Власне доопрацювання:** сервіси, моделі, екран, віджети й тести написано самостійно. Виправлення перевірено вручну на пристрої з різною частотою збоїв, а також `flutter analyze` і `flutter test`.
